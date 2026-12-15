@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Dispatch a transaction</title>
+<style>
+:root {
+  font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+  color: #102432;
+  background: #f4f7f5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --ink: #102432;
+  --muted: #61717a;
+  --paper: #f4f7f5;
+  --teal: #1b8a7a;
+  --amber: #c37a28;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+main { width: min(1040px, calc(100% - 48px)); margin: 0 auto; padding: 64px 0; }
+header { max-width: 640px; margin-bottom: 36px; }
+h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.25rem); letter-spacing: -.045em; line-height: 1.05; }
+header p { margin: 14px 0 0; color: var(--muted); font-size: 1.05rem; line-height: 1.6; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(250px, .75fr); gap: 20px; align-items: stretch; }
+.editor, .receipt { border-radius: 12px; }
+.editor { overflow: hidden; background: var(--ink); color: #f4f7f5; }
+.editor-top { display: flex; justify-content: space-between; align-items: center; padding: 17px 20px; border-bottom: 1px solid #ffffff20; }
+.editor-top label { font-size: .95rem; font-weight: 600; }
+.format { color: #b7c8c8; font: 500 .78rem "Cascadia Code", Consolas, monospace; }
+textarea { display: block; width: 100%; min-height: 265px; padding: 22px 20px; resize: vertical; border: 0; outline: 0; background: transparent; color: #d7eee8; font: 500 .98rem/1.75 "Cascadia Code", Consolas, monospace; tab-size: 2; }
+textarea:focus-visible { box-shadow: inset 0 0 0 2px var(--teal); }
+.editor-bottom { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 15px 20px 19px; border-top: 1px solid #ffffff20; }
+.destination { color: #b7c8c8; font-size: .82rem; }
+.destination strong { display: block; margin-top: 4px; color: #f4f7f5; font: 500 .84rem "Cascadia Code", Consolas, monospace; }
+button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px; background: var(--teal); color: white; font: 650 .92rem "Segoe UI", sans-serif; cursor: pointer; }
+button:hover { background: #157466; }
+button:focus-visible { outline: 3px solid #8ee0c8; outline-offset: 3px; }
+button:disabled { opacity: .65; cursor: wait; }
+.receipt { padding: 22px; background: #fff; border: 1px solid #dce5e1; }
+.receipt h2 { margin: 0; font-size: 1.05rem; letter-spacing: -.01em; }
+.route { margin: 16px 0 28px; padding: 11px 12px; background: #f0f4f2; color: #29444f; font: 500 .81rem "Cascadia Code", Consolas, monospace; }
+.topic-label { margin: 0; color: var(--muted); font-size: .82rem; }
+.topic { display: block; width: 100%; margin: 5px 0 0; padding: 9px 10px; border: 1px solid #dce5e1; border-radius: 4px; background: #f8faf8; color: #29444f; font: 600 .95rem "Cascadia Code", Consolas, monospace; }
+.result { min-height: 78px; margin-top: 28px; padding-top: 17px; border-top: 1px solid #dce5e1; color: var(--muted); font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.result[data-state="success"] { color: #176f61; }
+.result[data-state="error"] { color: #9a4f18; }
+@media (max-width: 700px) {
+  main { width: min(100% - 28px, 520px); padding: 38px 0; }
+  header { margin-bottom: 26px; }
+  .workspace { grid-template-columns: 1fr; }
+  textarea { min-height: 220px; }
+  .receipt { min-height: 210px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Dispatch a message</h1>
+  <p>Choose a Kafka topic, edit the JSON payload, and send it.</p>
+</header>
+<form id="payload-form" class="workspace">
+  <section class="editor" aria-labelledby="payload-label">
+    <div class="editor-top">
+      <label id="payload-label" for="payload">Payload</label>
+      <span class="format">JSON</span>
+    </div>
+    <textarea id="payload" spellcheck="false" aria-describedby="payload-error">{
+"amount": 1000
+}</textarea>
+    <div class="editor-bottom">
+      <div class="destination">Destination<strong>POST /webhook</strong></div>
+      <button id="send" type="submit" disabled>Send payload</button>
+    </div>
+  </section>
+  <aside class="receipt" aria-labelledby="receipt-title">
+    <h2 id="receipt-title">Delivery</h2>
+    <p class="route">POST /webhook</p>
+    <label class="topic-label" for="topic-select">Kafka topic</label>
+    <select id="topic-select" class="topic" disabled></select>
+    <div id="result" class="result" role="status" aria-live="polite">
+      The response will appear here after you send.
+    </div>
+  </aside>
+</form>
+<p id="payload-error" class="result" role="alert" hidden></p>
+</main>
+<script>
+const form = document.getElementById("payload-form");
+const editor = document.getElementById("payload");
+const sendButton = document.getElementById("send");
+const topicSelect = document.getElementById("topic-select");
+const result = document.getElementById("result");
+const error = document.getElementById("payload-error");
+
+async function loadTopics() {
+  try {
+    const response = await fetch("/api/topics");
+    if (!response.ok) {
+      throw new Error(`Could not load Kafka topics (${response.status}).`);
+    }
+    const data = await response.json();
+    for (const topic of data.topics) {
+      const option = document.createElement("option");
+      option.value = topic;
+      option.textContent = topic;
+      topicSelect.append(option);
+    }
+    topicSelect.value = data.default_topic;
+    topicSelect.disabled = false;
+    sendButton.disabled = false;
+  } catch (exception) {
+    result.dataset.state = "error";
+    result.textContent = exception.message || "Could not load Kafka topics.";
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  error.hidden = true;
+  let payload;
+  try {
+    payload = JSON.parse(editor.value);
+    if (payload === null || Array.isArray(payload) || typeof payload !== "object") {
+      throw new Error("Enter a JSON object with key-value pairs.");
+    }
+  } catch (exception) {
+    error.textContent = exception.message;
+    error.hidden = false;
+    editor.focus();
+    return;
+  }
+
+  sendButton.disabled = true;
+  sendButton.textContent = "Sending…";
+  result.dataset.state = "";
+  result.textContent = "Waiting for Kafka to acknowledge the message…";
+  try {
+    const topic = topicSelect.value;
+    const response = await fetch(`/webhook?topic=${encodeURIComponent(topic)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.detail || `Request failed (${response.status}).`);
+    }
+    result.dataset.state = "success";
+    result.textContent = `Message queued to ${topic} · HTTP ${response.status}`;
+  } catch (exception) {
+    result.dataset.state = "error";
+    result.textContent = exception.message || "Could not reach the webhook server.";
+  } finally {
+    sendButton.disabled = false;
+    sendButton.textContent = "Send payload";
+  }
+});
+
+loadTopics();
+</script>
+</body>
+</html>

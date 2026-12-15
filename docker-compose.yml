@@ -1,0 +1,89 @@
+name: webhook-kafka
+
+services:
+  postgres:
+    image: postgres:18
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: webhook
+      POSTGRES_PASSWORD: webhook
+      POSTGRES_DB: webhook_kafka
+    volumes:
+      # postgres 18+ keeps its data in a versioned folder under /var/lib/postgresql
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U webhook -d webhook_kafka"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  kafka-native:
+    image: apache/kafka-native:latest
+    ports:
+      - "9092:9092"
+    volumes:
+      # The image runs as appuser, which owns its home folder; a volume mounted
+      # there inherits that ownership, so Kafka can write its logs to it.
+      - kafka-data:/home/appuser
+    environment:
+      # 1. Node Identity & Roles
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw" # Any valid 22-char base64 UUID
+      KAFKA_LOG_DIRS: /home/appuser/kraft-logs
+
+      # 2. KRaft Quorum Configuration
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka-native:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      # 3. Listeners & Security Protocol Mapping
+      #    PLAINTEXT is for containers in this stack, EXTERNAL for the host.
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-native:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # 4. Single-Node Replication Defaults (Required so internal topics don't hang)
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    restart: unless-stopped
+
+  kafbat-ui:
+    image: ghcr.io/kafbat/kafka-ui:latest
+    ports:
+      - "8080:8080"
+    depends_on:
+      - kafka-native
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local-kraft
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-native:29092
+      DYNAMIC_CONFIG_ENABLED: true
+    restart: unless-stopped
+
+  web:
+    build: .
+    image: webhook-kafka-web:latest
+    ports:
+      - "6700:6700"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-native:
+        condition: service_started
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-native:29092
+      DATABASE_URL: postgresql://webhook:webhook@postgres:5432/webhook_kafka
+    # Kafka may still be starting when the server first boots; retry until it is up.
+    restart: unless-stopped
+    develop:
+      watch:
+        - path: .
+          action: rebuild
+
+volumes:
+  postgres-data:
+  kafka-data:

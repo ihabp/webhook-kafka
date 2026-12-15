@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Transaction balance</title>
+<style>
+:root {
+  font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+  color: #102432;
+  background: #f4f7f5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --ink: #102432;
+  --muted: #61717a;
+  --teal: #1b8a7a;
+  --line: #dce5e1;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+main { width: min(940px, calc(100% - 48px)); margin: 0 auto; padding: 64px 0; }
+header { margin-bottom: 32px; }
+h1 { margin: 0; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.045em; line-height: 1.08; }
+header p { margin: 12px 0 0; color: var(--muted); line-height: 1.6; }
+.balance-panel { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 26px 28px; border-radius: 10px; background: var(--ink); color: #f4f7f5; }
+.balance-label { margin: 0; color: #b7c8c8; font-size: .9rem; }
+.balance { margin: 8px 0 0; font-size: clamp(2.5rem, 7vw, 4.25rem); font-variant-numeric: tabular-nums; letter-spacing: -.055em; line-height: 1; }
+.points-total { margin: 9px 0 0; color: #d7eee8; font-size: 1.65rem; font-variant-numeric: tabular-nums; letter-spacing: -.035em; }
+.connection { display: inline-flex; align-items: center; gap: 9px; padding-bottom: 6px; color: #d7eee8; font-size: .88rem; white-space: nowrap; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #c37a28; }
+.connection[data-state="connected"] .dot { background: #61c5a5; }
+.connection[data-state="error"] .dot { background: #e3a15e; }
+.activity { margin-top: 34px; }
+.activity-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 13px; border-bottom: 1px solid var(--line); }
+h2 { margin: 0; font-size: 1.1rem; letter-spacing: -.015em; }
+.count { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
+.message-list { margin: 0; padding: 0; list-style: none; }
+.message { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 17px 2px; border-bottom: 1px solid var(--line); }
+.message-data { min-width: 0; }
+.message-payload { overflow: hidden; color: #29444f; font: 500 .86rem/1.5 "Cascadia Code", Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.message-time { margin-top: 5px; color: var(--muted); font-size: .78rem; }
+.message-amount { color: var(--teal); font-size: .95rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.empty, .notice { padding: 26px 0; color: var(--muted); font-size: .9rem; line-height: 1.5; }
+.notice[data-state="error"] { color: #9a4f18; }
+@media (max-width: 600px) {
+  main { width: min(100% - 28px, 520px); padding: 38px 0; }
+  .balance-panel { align-items: flex-start; flex-direction: column; padding: 23px; }
+  .connection { padding: 0; }
+  .message { gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Transaction balance</h1>
+  <p>A running total of the amounts received on the transaction topic.</p>
+</header>
+<section class="balance-panel" aria-label="Current balance">
+  <div>
+    <p class="balance-label">Running balance</p>
+    <p id="balance" class="balance">0</p>
+  </div>
+  <div>
+    <p class="balance-label">Calculated points</p>
+    <p id="points-balance" class="points-total">0</p>
+  </div>
+  <div id="connection" class="connection" data-state="starting" role="status" aria-live="polite">
+    <span class="dot" aria-hidden="true"></span>
+    <span id="connection-label">Connecting to Kafka</span>
+  </div>
+</section>
+<section class="activity" aria-labelledby="activity-title">
+  <div class="activity-heading">
+    <h2 id="activity-title">Recent messages</h2>
+    <span id="count" class="count">0 messages</span>
+  </div>
+  <ol id="messages" class="message-list" aria-live="polite"></ol>
+  <p id="empty" class="empty">Waiting for transaction messages.</p>
+  <p id="notice" class="notice" role="status" hidden></p>
+</section>
+</main>
+<script>
+const balance = document.getElementById("balance");
+const pointsBalance = document.getElementById("points-balance");
+const connection = document.getElementById("connection");
+const connectionLabel = document.getElementById("connection-label");
+const count = document.getElementById("count");
+const messages = document.getElementById("messages");
+const empty = document.getElementById("empty");
+const notice = document.getElementById("notice");
+const numberFormat = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 2
+});
+
+function renderMessages(items) {
+  messages.replaceChildren();
+  empty.hidden = items.length > 0;
+  for (const item of items) {
+    const row = document.createElement("li");
+    row.className = "message";
+    const data = document.createElement("div");
+    data.className = "message-data";
+    const payload = document.createElement("div");
+    payload.className = "message-payload";
+    payload.textContent = JSON.stringify(item.payload);
+    const time = document.createElement("div");
+    time.className = "message-time";
+    time.textContent = new Date(item.received_at).toLocaleString();
+    const amount = document.createElement("div");
+    amount.className = "message-amount";
+    amount.textContent = item.amount === null
+      ? "No amount"
+      : `${Number(item.amount) > 0 ? "+" : ""}${numberFormat.format(Number(item.amount))}`;
+    data.append(payload, time);
+    row.append(data, amount);
+    messages.append(row);
+  }
+}
+
+async function refresh() {
+  try {
+    const response = await fetch("/api/balance");
+    if (!response.ok) {
+      throw new Error(`Balance request failed (${response.status}).`);
+    }
+    const data = await response.json();
+    balance.textContent = numberFormat.format(Number(data.balance));
+    pointsBalance.textContent = numberFormat.format(Number(data.points_balance));
+    count.textContent = `${data.message_count} ${data.message_count === 1 ? "message" : "messages"}`;
+    renderMessages(data.messages);
+    connection.dataset.state = data.consumer.state;
+    connectionLabel.textContent = data.consumer.state === "connected"
+      ? "Consuming messages"
+      : data.consumer.state === "error"
+        ? "Reconnecting to Kafka"
+        : "Connecting to Kafka";
+    notice.hidden = data.consumer.state !== "error";
+    notice.dataset.state = data.consumer.state === "error" ? "error" : "";
+    notice.textContent = data.consumer.state === "error"
+      ? "The consumer cannot reach Kafka. Check the broker settings; it will retry automatically."
+      : "";
+  } catch (error) {
+    notice.hidden = false;
+    notice.dataset.state = "error";
+    notice.textContent = error.message || "Could not load the transaction balance.";
+  } finally {
+    window.setTimeout(refresh, 1500);
+  }
+}
+
+refresh();
+</script>
+</body>
+</html>

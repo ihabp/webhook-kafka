@@ -1,0 +1,28 @@
+[project]
+name = "webhook-kafka"
+version = "0.1.0"
+description = "Accept webhooks and publish payloads to Kafka"
+readme = "README.md"
+authors = [
+    { name = "Ihab Patel", email = "ihab@vs.sa" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "confluent-kafka>=2.16.2",
+    "fastapi>=0.115",
+    "kafka-python>=3.0.13",
+    "psycopg[binary,pool]>=3.2",
+    "uvicorn>=0.55.0",
+]
+
+[project.scripts]
+webhook-kafka = "webhook_kafka:main"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+]
