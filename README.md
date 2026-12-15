@@ -1,6 +1,12 @@
 # Webhook Kafka
 
+Live at [https://webhook-kafka-production.up.railway.app/](https://webhook-kafka-production.up.railway.app/)
+A PoC for GLS.
 This service accepts JSON webhook payloads and publishes them to the Kafka topic.
+
+The default '/' route doesn't have anything attached to it.
+Use the app only through '/dispatch' or '/balance'. More information
+below on what you will find on those pages.
 
 ## Run
 
