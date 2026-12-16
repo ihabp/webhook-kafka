@@ -1,0 +1,7 @@
+.venv/
+node_modules/
+.git/
+.claude/
+.ruff_cache/
+**/__pycache__/
+*.sqlite3
